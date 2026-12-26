@@ -288,6 +288,22 @@
                       "symbol": "verification_evidence"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_expires_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_warned_for"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
                   }
                 ]
               }
@@ -520,7 +536,19 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "Category"
+                            "symbol": "Gate"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "bool": true
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Item"
                           },
                           {
                             "u32": 1
@@ -531,18 +559,18 @@
                         "map": [
                           {
                             "key": {
-                              "symbol": "code"
+                              "symbol": "active"
                             },
                             "val": {
-                              "u32": 1
+                              "bool": true
                             }
                           },
                           {
                             "key": {
-                              "symbol": "deprecated"
+                              "symbol": "code"
                             },
                             "val": {
-                              "bool": false
+                              "u32": 1
                             }
                           },
                           {
@@ -554,18 +582,6 @@
                             }
                           }
                         ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "CategoryGate"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "bool": true
                       }
                     }
                   ]

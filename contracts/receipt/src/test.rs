@@ -37,8 +37,8 @@ fn global_receipt_count_overflow_is_refused() {
             &provider,
             &101u32,
             &10i128,
-            &1i128,
-            &9i128,
+            &0i128,
+            &10i128,
         )
         .err()
         .unwrap()
@@ -70,8 +70,8 @@ fn global_receipt_total_overflow_is_refused() {
             &provider,
             &101u32,
             &10i128,
-            &1i128,
-            &9i128,
+            &0i128,
+            &10i128,
         )
         .err()
         .unwrap()
@@ -111,8 +111,8 @@ fn bump_extends_receipt_ttl_without_changing_fields() {
         &provider,
         &101u32,
         &30_000_000,
-        &300_000,
-        &29_700_000,
+        &0i128,
+        &30_000_000,
     );
     let before = f.client.get_receipt(&1u64);
 
@@ -138,204 +138,17 @@ fn bump_refuses_batches_over_the_limit() {
     assert_eq!(err, ReceiptError::BatchTooLarge);
 }
 
+/// Uploads the smallest wasm the host accepts — a header and the environment
+/// metadata section — for calls that only need a hash that is on the ledger.
+fn empty_wasm(env: &Env) -> BytesN<32> {
+    let mut wasm = std::vec::Vec::from(*b"\0asm\x01\0\0\0\0\x1e\x11contractenvmetav0");
+    wasm.extend([0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 0, 0]);
+    env.deployer()
+        .upload_contract_wasm(soroban_sdk::Bytes::from_slice(env, &wasm))
+}
+
 fn bref(env: &Env, seed: u8) -> BytesN<32> {
     BytesN::from_array(env, &[seed; 32])
-}
-
-#[test]
-fn correct_receipt_supersedes_the_original_and_reflects_in_totals() {
-    let f = setup();
-    let provider = Address::generate(&f.env);
-    let patient = bref(&f.env, 7);
-    f.client.mint(
-        &f.minter,
-        &1u64,
-        &patient,
-        &provider,
-        &101u32,
-        &30_000_000,
-        &300_000,
-        &29_700_000,
-    );
-    assert_eq!(f.client.totals(), (1, 30_000_000));
-    assert_eq!(f.client.provider_stats(&provider), (1, 30_000_000));
-
-    let reason = String::from_str(&f.env, "amount was mistyped: should be 20,000,000");
-    f.client.correct_receipt(
-        &f.admin,
-        &1u64,
-        &2u64,
-        &20_000_000,
-        &200_000,
-        &19_800_000,
-        &reason,
-    );
-
-    let original = f.client.get_receipt(&1u64);
-    assert_eq!(original.superseded_by, Some(2u64));
-    assert_eq!(original.amount, 30_000_000);
-
-    let correction = f.client.get_receipt(&2u64);
-    assert_eq!(correction.corrects, Some(1u64));
-    assert_eq!(correction.correction_reason, Some(reason));
-    assert_eq!(correction.amount, 20_000_000);
-    assert_eq!(correction.beneficiary_ref, patient);
-    assert_eq!(correction.provider, provider);
-    assert_eq!(correction.service_code, 101);
-
-    // Totals reflect the corrected amount, not the original, and the
-    // episode is not double counted.
-    assert_eq!(f.client.totals(), (1, 20_000_000));
-    assert_eq!(f.client.provider_stats(&provider), (1, 20_000_000));
-}
-
-#[test]
-fn correct_receipt_cannot_be_applied_twice() {
-    let f = setup();
-    let provider = Address::generate(&f.env);
-    f.client.mint(
-        &f.minter,
-        &1u64,
-        &bref(&f.env, 7),
-        &provider,
-        &101u32,
-        &30_000_000,
-        &300_000,
-        &29_700_000,
-    );
-    let reason = String::from_str(&f.env, "reason");
-    f.client.correct_receipt(
-        &f.admin,
-        &1u64,
-        &2u64,
-        &20_000_000,
-        &200_000,
-        &19_800_000,
-        &reason,
-    );
-
-    let err = f
-        .client
-        .try_correct_receipt(&f.admin, &1u64, &3u64, &1, &0, &1, &reason)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, ReceiptError::AlreadyCorrected);
-}
-
-#[test]
-fn correct_receipt_rejects_the_original_id_as_the_new_id() {
-    let f = setup();
-    let provider = Address::generate(&f.env);
-    f.client.mint(
-        &f.minter,
-        &1u64,
-        &bref(&f.env, 7),
-        &provider,
-        &101u32,
-        &30_000_000,
-        &300_000,
-        &29_700_000,
-    );
-    let reason = String::from_str(&f.env, "reason");
-    let err = f
-        .client
-        .try_correct_receipt(&f.admin, &1u64, &1u64, &1, &0, &1, &reason)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, ReceiptError::InvalidCorrection);
-}
-
-#[test]
-fn correct_receipt_requires_the_admin() {
-    let f = setup();
-    let provider = Address::generate(&f.env);
-    f.client.mint(
-        &f.minter,
-        &1u64,
-        &bref(&f.env, 7),
-        &provider,
-        &101u32,
-        &30_000_000,
-        &300_000,
-        &29_700_000,
-    );
-    let reason = String::from_str(&f.env, "reason");
-    let not_admin = Address::generate(&f.env);
-    let err = f
-        .client
-        .try_correct_receipt(&not_admin, &1u64, &2u64, &1, &0, &1, &reason)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, ReceiptError::NotAuthorized);
-}
-
-#[test]
-fn correct_receipt_rejects_a_mismatched_split() {
-    let f = setup();
-    let provider = Address::generate(&f.env);
-    f.client.mint(
-        &f.minter,
-        &1u64,
-        &bref(&f.env, 7),
-        &provider,
-        &101u32,
-        &30_000_000,
-        &300_000,
-        &29_700_000,
-    );
-    let reason = String::from_str(&f.env, "reason");
-    let err = f
-        .client
-        .try_correct_receipt(&f.admin, &1u64, &2u64, &20_000_000, &1, &1, &reason)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, ReceiptError::AmountSplitMismatch);
-}
-
-#[test]
-fn correct_receipt_rejects_a_new_id_that_already_names_a_receipt() {
-    let f = setup();
-    let provider = Address::generate(&f.env);
-    f.client.mint(
-        &f.minter,
-        &1u64,
-        &bref(&f.env, 7),
-        &provider,
-        &101u32,
-        &30_000_000,
-        &300_000,
-        &29_700_000,
-    );
-    f.client.mint(
-        &f.minter,
-        &2u64,
-        &bref(&f.env, 8),
-        &provider,
-        &101u32,
-        &10_000_000,
-        &0,
-        &10_000_000,
-    );
-    let reason = String::from_str(&f.env, "reason");
-    let err = f
-        .client
-        .try_correct_receipt(
-            &f.admin,
-            &1u64,
-            &2u64,
-            &20_000_000,
-            &0,
-            &20_000_000,
-            &reason,
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, ReceiptError::ReceiptExists);
 }
 
 #[test]
@@ -1045,13 +858,15 @@ fn only_the_nominee_can_accept_admin() {
 
 extern crate std;
 
-use soroban_sdk::testutils::storage::Persistent as _;
+use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
 use soroban_sdk::testutils::{Events as _, Ledger as _};
 use soroban_sdk::xdr::{ContractEvent, ContractEventBody, ScVal};
 
 use crate::DataKey;
 
 const DAY_IN_LEDGERS: u32 = 17_280;
+const SEVEN_DAYS: u32 = 7 * DAY_IN_LEDGERS;
+const THIRTY_DAYS: u32 = 30 * DAY_IN_LEDGERS;
 const NINETY_DAYS: u32 = 90 * DAY_IN_LEDGERS;
 
 /// A plain fixture plus the address the `accept_admin` row needs. It is
@@ -1150,10 +965,6 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
-        function: "bump",
-        auth: Auth::Free("none (view)"),
-    },
-    AuthCase {
         function: "propose_admin",
         auth: signer("`admin`", admin_addr),
     },
@@ -1212,6 +1023,22 @@ const AUTH_MATRIX: &[AuthCase] = &[
     AuthCase {
         function: "get_admin",
         auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "bump",
+        auth: Auth::Free("none (permissionless)"),
+    },
+    AuthCase {
+        function: "get_storage_version",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "upgrade",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "migrate",
+        auth: signer("`admin`", admin_addr),
     },
     AuthCase {
         function: "version",
@@ -1284,6 +1111,19 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             client.propose_minter(&f.f.admin, &f.new_minter);
             client.accept_minter(&f.new_minter);
         }
+        "bump" => {
+            mint_one(&f.f);
+            client.bump(&soroban_sdk::Vec::from_array(env, [1u64]));
+        }
+        "get_storage_version" => {
+            client.get_storage_version();
+        }
+        "upgrade" => {
+            client.upgrade(&f.f.admin, &empty_wasm(env));
+        }
+        "migrate" => {
+            client.migrate(&f.f.admin);
+        }
         "mint" => {
             mint_one(&f.f);
         }
@@ -1293,15 +1133,11 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 &f.f.admin,
                 &1u64,
                 &2u64,
-                &29_000_000i128,
+                &20_000_000i128,
                 &0i128,
-                &29_000_000i128,
-                &String::from_str(env, "typo in the amount"),
+                &20_000_000i128,
+                &String::from_str(env, "wrong amount"),
             );
-        }
-        "bump" => {
-            mint_one(&f.f);
-            client.bump(&soroban_sdk::Vec::from_array(env, [1u64]));
         }
         "propose_admin" => {
             client.propose_admin(&f.f.admin, &f.new_admin);
@@ -1831,6 +1667,25 @@ fn provider_total_ttl(f: &Fixture, provider: &Address) -> u32 {
         .as_contract(&contract, || f.env.storage().persistent().get_ttl(&key))
 }
 
+fn instance_ttl(f: &Fixture) -> u32 {
+    let contract = f.client.address.clone();
+    f.env
+        .as_contract(&contract, || f.env.storage().instance().get_ttl())
+}
+
+fn mint_default(f: &Fixture, voucher_id: u64, patient: &BytesN<32>, provider: &Address) {
+    f.client.mint(
+        &f.minter,
+        &voucher_id,
+        patient,
+        provider,
+        &101u32,
+        &30_000_000,
+        &0i128,
+        &30_000_000,
+    );
+}
+
 #[test]
 fn receipt_survives_sixty_days_of_activity() {
     let f = setup();
@@ -1970,6 +1825,199 @@ fn provider_stats_extend_their_own_entries() {
 
     // An unknown provider is still an ordinary (0, 0), not an error.
     assert_eq!(f.client.provider_stats(&Address::generate(&f.env)), (0, 0));
+}
+
+// The tests above cross the 30-day *threshold* (day 61) for the counter and
+// index entries. The ones below go past the full 90-day TTL (day 95), so the
+// entry has actually lapsed and been archived: the Soroban test host
+// restores it on the first access (on chain that restore is a fee the caller
+// pays), and the contract's own read/write path must then push the TTL back
+// out to 90 days with the value intact. Every persistent key gets that
+// treatment, not just `Receipt(id)`.
+
+#[test]
+fn count_read_restores_a_lapsed_entry() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let patient = bref(&f.env, 7);
+    mint_default(&f, 1, &patient, &provider);
+
+    advance_days(&f, 95);
+    assert!(
+        count_ttl(&f, &patient) < THIRTY_DAYS,
+        "the counter should have lapsed after 95 days"
+    );
+
+    assert_eq!(f.client.count_for(&patient), 1);
+    assert_eq!(count_ttl(&f, &patient), NINETY_DAYS);
+}
+
+#[test]
+fn provider_index_read_restores_lapsed_entries() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let patient = bref(&f.env, 7);
+    mint_default(&f, 1, &patient, &provider);
+
+    advance_days(&f, 95);
+    assert!(provider_count_ttl(&f, &provider) < THIRTY_DAYS);
+    assert!(provider_entry_ttl(&f, &provider, 0) < THIRTY_DAYS);
+
+    let receipts = f.client.receipts_of_provider(&provider, &0u32, &10u32);
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts.get_unchecked(0).amount, 30_000_000);
+    assert_eq!(provider_count_ttl(&f, &provider), NINETY_DAYS);
+    assert_eq!(provider_entry_ttl(&f, &provider, 0), NINETY_DAYS);
+    assert_eq!(receipt_ttl(&f, 1), NINETY_DAYS);
+}
+
+#[test]
+fn provider_stats_read_restores_lapsed_entries() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let patient = bref(&f.env, 7);
+    mint_default(&f, 1, &patient, &provider);
+
+    advance_days(&f, 95);
+    assert!(provider_count_ttl(&f, &provider) < THIRTY_DAYS);
+    assert!(provider_total_ttl(&f, &provider) < THIRTY_DAYS);
+
+    assert_eq!(f.client.provider_stats(&provider), (1, 30_000_000));
+    assert_eq!(provider_count_ttl(&f, &provider), NINETY_DAYS);
+    assert_eq!(provider_total_ttl(&f, &provider), NINETY_DAYS);
+}
+
+#[test]
+fn mint_write_restores_every_lapsed_entry() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let patient = bref(&f.env, 7);
+    mint_default(&f, 1, &patient, &provider);
+
+    // Everything lapses: the persistent entries at day 90 and the instance
+    // (Admin/Minter/TotalCount/TotalAmount) long before, at day 30. The
+    // second mint is the first access, so it must restore and then extend
+    // every entry it touches, building on the restored values rather than
+    // starting the counters again from zero.
+    advance_days(&f, 95);
+    f.client.mint(
+        &f.minter,
+        &2u64,
+        &patient,
+        &provider,
+        &102u32,
+        &10_000_000,
+        &0i128,
+        &10_000_000,
+    );
+
+    assert_eq!(f.client.get_receipt(&1u64).amount, 30_000_000);
+    assert_eq!(f.client.count_for(&patient), 2);
+    assert_eq!(f.client.provider_stats(&provider), (2, 40_000_000));
+    assert_eq!(f.client.totals(), (2, 40_000_000));
+    assert_eq!(count_ttl(&f, &patient), NINETY_DAYS);
+    assert_eq!(provider_count_ttl(&f, &provider), NINETY_DAYS);
+    assert_eq!(provider_entry_ttl(&f, &provider, 1), NINETY_DAYS);
+    assert_eq!(provider_total_ttl(&f, &provider), NINETY_DAYS);
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+
+    // The one entry mint does not touch is the old index slot: it stays
+    // lapsed until a provider read walks it, which restores and extends it.
+    assert!(provider_entry_ttl(&f, &provider, 0) < THIRTY_DAYS);
+    assert_eq!(
+        f.client
+            .receipts_of_provider(&provider, &0u32, &10u32)
+            .len(),
+        2
+    );
+    assert_eq!(provider_entry_ttl(&f, &provider, 0), NINETY_DAYS);
+}
+
+#[test]
+fn totals_read_bumps_the_instance_before_it_lapses() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let patient = bref(&f.env, 7);
+    mint_default(&f, 1, &patient, &provider);
+
+    // Setup/mint left the instance with a 30-day TTL; 25 days of silence
+    // leaves five, below the 7-day threshold. `totals` is the read that
+    // extends it, carrying TotalCount/TotalAmount with it.
+    advance_days(&f, 25);
+    assert!(instance_ttl(&f) < SEVEN_DAYS);
+
+    assert_eq!(f.client.totals(), (1, 30_000_000));
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+}
+
+#[test]
+fn instance_keys_survive_archival_and_acceptance_bumps() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let patient = bref(&f.env, 7);
+    mint_default(&f, 1, &patient, &provider);
+    let new_admin = Address::generate(&f.env);
+    let new_minter = Address::generate(&f.env);
+    f.client.propose_admin(&f.admin, &new_admin);
+    f.client.propose_minter(&f.admin, &new_minter);
+    f.client.migrate(&f.admin);
+    assert_eq!(f.client.get_storage_version(), 1);
+
+    // 35 days: past the instance's 30-day TTL, so Admin, Minter,
+    // PendingAdmin, PendingMinter, TotalCount, TotalAmount and
+    // StorageVersion are archived together with the whole contract. The
+    // host restores the instance on first access; every value must be the
+    // one that was archived, not a default.
+    advance_days(&f, 35);
+    assert!(instance_ttl(&f) < SEVEN_DAYS);
+    assert_eq!(f.client.get_admin(), f.admin);
+    assert_eq!(f.client.get_minter(), f.minter);
+    assert_eq!(f.client.get_pending_admin(), Some(new_admin.clone()));
+    assert_eq!(f.client.get_pending_minter(), Some(new_minter.clone()));
+    assert_eq!(f.client.get_storage_version(), 1);
+    assert_eq!(f.client.totals(), (1, 30_000_000));
+
+    // The pending handovers still complete against the restored entries,
+    // and accepting pushes the instance back out to a full 30 days.
+    f.client.accept_admin(&new_admin);
+    f.client.accept_minter(&new_minter);
+    assert_eq!(f.client.get_admin(), new_admin);
+    assert_eq!(f.client.get_minter(), new_minter);
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+}
+
+#[test]
+fn archived_access_without_a_restore_fails_cleanly() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let patient = bref(&f.env, 7);
+    mint_default(&f, 1, &patient, &provider);
+
+    advance_days(&f, 95);
+
+    // Ids and addresses that never existed are ordinary typed errors /
+    // zeroes after archival, never a host trap: there is nothing to
+    // restore, and the contract must say so cleanly.
+    let err = f.client.try_get_receipt(&999u64).err().unwrap().unwrap();
+    assert_eq!(err, ReceiptError::ReceiptNotFound);
+    assert_eq!(f.client.count_for(&bref(&f.env, 9)), 0);
+    assert_eq!(f.client.provider_stats(&Address::generate(&f.env)), (0, 0));
+    assert_eq!(
+        f.client
+            .receipts_of_provider(&Address::generate(&f.env), &0u32, &10u32)
+            .len(),
+        0
+    );
+    let mut ids = Vec::new(&f.env);
+    ids.push_back(999);
+    assert_eq!(f.client.get_receipts(&ids).len(), 0);
+    // `bump` on a missing id is likewise a no-op, not an error.
+    f.client.bump(&ids);
+
+    // And the entry that does exist is restored by the host on access and
+    // re-extended by the read path, as documented.
+    assert_eq!(f.client.get_receipt(&1u64).amount, 30_000_000);
+    assert_eq!(receipt_ttl(&f, 1), NINETY_DAYS);
 }
 
 #[test]
@@ -2254,8 +2302,8 @@ fn stored_type_fixtures_decode_against_current_code() {
         },
     );
 
-    // The positional layout before corrections existed, pinned so a receipt
-    // minted by that release still decodes.
+    // The current positional layout, pinned so a later field change has to be
+    // made deliberately and with a migration.
     check_stored_type(
         &env,
         "receipt_v2",
@@ -2356,6 +2404,278 @@ fn old_format_receipt_still_decodes() {
 }
 
 #[test]
+fn upgrade_and_migrate_receipt() {
+    let f = setup();
+    f.env.mock_all_auths();
+
+    assert_eq!(f.client.get_storage_version(), 0);
+
+    let stranger = Address::generate(&f.env);
+    let dummy_hash = BytesN::from_array(&f.env, &[1u8; 32]);
+
+    // Stranger cannot upgrade or migrate
+    let err = f
+        .client
+        .try_upgrade(&stranger, &dummy_hash)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::NotAuthorized);
+    let err = f.client.try_migrate(&stranger).err().unwrap().unwrap();
+    assert_eq!(err, ReceiptError::NotAuthorized);
+
+    // Admin can migrate
+    f.client.migrate(&f.admin);
+    assert_eq!(f.client.get_storage_version(), 1);
+}
+
+#[test]
+fn migrate_then_read_transforms_a_legacy_receipt_in_place() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let id = 42u64;
+    let old = crate::storage::StoredReceiptV1 {
+        voucher_id: id,
+        beneficiary_ref: bref(&f.env, 7),
+        provider: provider.clone(),
+        service_code: 101,
+        amount: 30_000_000,
+        settled_at: 1_700_000_000,
+    };
+    let contract = f.client.address.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Receipt(id), &old);
+    });
+
+    f.client.migrate(&f.admin);
+    assert_eq!(f.client.get_storage_version(), 1);
+
+    // The first read after the migration rewrites the legacy entry in the
+    // current positional layout, defaulting fee and net from the gross amount.
+    let r = f.client.get_receipt(&id);
+    assert_eq!(r.voucher_id, id);
+    assert_eq!(r.provider, provider);
+    assert_eq!(r.service_code, 101);
+    assert_eq!(r.amount, 30_000_000);
+    assert_eq!(r.fee, 0);
+    assert_eq!(r.net, 30_000_000);
+    assert_eq!(r.settled_at, 1_700_000_000);
+
+    f.env.as_contract(&contract, || {
+        let stored: crate::storage::StoredReceipt = f
+            .env
+            .storage()
+            .persistent()
+            .get(&DataKey::Receipt(id))
+            .expect("the legacy entry was rewritten");
+        assert_eq!(stored.into_receipt(), r);
+    });
+
+    // A second read is unchanged and the version does not move on its own.
+    assert_eq!(f.client.get_receipt(&id), r);
+    assert_eq!(f.client.get_storage_version(), 1);
+}
+
+#[test]
+fn correct_receipt_supersedes_the_original_and_reflects_in_totals() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let patient = bref(&f.env, 7);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &patient,
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    assert_eq!(f.client.totals(), (1, 30_000_000));
+    assert_eq!(f.client.provider_stats(&provider), (1, 30_000_000));
+
+    let reason = String::from_str(&f.env, "amount was mistyped: should be 20,000,000");
+    f.client.correct_receipt(
+        &f.admin,
+        &1u64,
+        &2u64,
+        &20_000_000,
+        &200_000,
+        &19_800_000,
+        &reason,
+    );
+
+    let original = f.client.get_receipt(&1u64);
+    assert_eq!(original.superseded_by, Some(2u64));
+    assert_eq!(original.amount, 30_000_000);
+
+    let correction = f.client.get_receipt(&2u64);
+    assert_eq!(correction.corrects, Some(1u64));
+    assert_eq!(correction.correction_reason, Some(reason));
+    assert_eq!(correction.amount, 20_000_000);
+    assert_eq!(correction.beneficiary_ref, patient);
+    assert_eq!(correction.provider, provider);
+    assert_eq!(correction.service_code, 101);
+
+    // Totals reflect the corrected amount, not the original, and the
+    // episode is not double counted.
+    assert_eq!(f.client.totals(), (1, 20_000_000));
+    assert_eq!(f.client.provider_stats(&provider), (1, 20_000_000));
+}
+
+#[test]
+fn correct_receipt_cannot_be_applied_twice() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    f.client.correct_receipt(
+        &f.admin,
+        &1u64,
+        &2u64,
+        &20_000_000,
+        &200_000,
+        &19_800_000,
+        &reason,
+    );
+
+    let err = f
+        .client
+        .try_correct_receipt(&f.admin, &1u64, &3u64, &1, &0, &1, &reason)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::AlreadyCorrected);
+}
+
+#[test]
+fn correct_receipt_rejects_the_original_id_as_the_new_id() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    let err = f
+        .client
+        .try_correct_receipt(&f.admin, &1u64, &1u64, &1, &0, &1, &reason)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::InvalidCorrection);
+}
+
+#[test]
+fn correct_receipt_requires_the_admin() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    let not_admin = Address::generate(&f.env);
+    let err = f
+        .client
+        .try_correct_receipt(&not_admin, &1u64, &2u64, &1, &0, &1, &reason)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::NotAuthorized);
+}
+
+#[test]
+fn correct_receipt_rejects_a_mismatched_split() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    let err = f
+        .client
+        .try_correct_receipt(&f.admin, &1u64, &2u64, &20_000_000, &1, &1, &reason)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::AmountSplitMismatch);
+}
+
+#[test]
+fn correct_receipt_rejects_a_new_id_that_already_names_a_receipt() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    f.client.mint(
+        &f.minter,
+        &2u64,
+        &bref(&f.env, 8),
+        &provider,
+        &101u32,
+        &10_000_000,
+        &0,
+        &10_000_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    let err = f
+        .client
+        .try_correct_receipt(
+            &f.admin,
+            &1u64,
+            &2u64,
+            &20_000_000,
+            &0,
+            &20_000_000,
+            &reason,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::ReceiptExists);
+}
+
+#[test]
 fn pre_correction_receipt_still_decodes() {
     let f = setup();
     let provider = Address::generate(&f.env);
@@ -2390,30 +2710,4 @@ fn pre_correction_receipt_still_decodes() {
     assert_eq!(r.superseded_by, None);
     assert_eq!(r.corrects, None);
     assert_eq!(r.correction_reason, None);
-}
-
-#[test]
-fn upgrade_and_migrate_receipt() {
-    let f = setup();
-    f.env.mock_all_auths();
-
-    assert_eq!(f.client.get_storage_version(), 0);
-
-    let stranger = Address::generate(&f.env);
-    let dummy_hash = BytesN::from_array(&f.env, &[1u8; 32]);
-
-    // Stranger cannot upgrade or migrate
-    let err = f
-        .client
-        .try_upgrade(&stranger, &dummy_hash)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, ReceiptError::NotAuthorized);
-    let err = f.client.try_migrate(&stranger).err().unwrap().unwrap();
-    assert_eq!(err, ReceiptError::NotAuthorized);
-
-    // Admin can migrate
-    f.client.migrate(&f.admin);
-    assert_eq!(f.client.get_storage_version(), 1);
 }

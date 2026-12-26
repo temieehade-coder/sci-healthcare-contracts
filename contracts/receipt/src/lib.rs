@@ -53,7 +53,7 @@ pub struct MinterChanged {
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+pub use sci_common_upgrade::Upgraded;
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -155,10 +155,6 @@ pub enum DataKey {
     PendingAdmin,
     /// Address nominated by `propose_minter`, awaiting `accept_minter`.
     PendingMinter,
-    /// Protocol-wide count of settled receipts.
-    TotalCount,
-    /// Protocol-wide sum of settled receipt amounts.
-    TotalAmount,
     /// Number of receipts minted for a provider: the provider index length.
     ProviderCount(Address),
     /// A provider's receipt ids in mint order: `(provider, index) -> voucher_id`.
@@ -166,6 +162,10 @@ pub enum DataKey {
     /// Running total of the amounts of a provider's receipts: the money side
     /// of the clinic's on-chain track record, read by `provider_stats`.
     ProviderTotal(Address),
+    /// Global number of receipts minted.
+    TotalCount,
+    /// Global total amount paid for settled care.
+    TotalAmount,
     /// Contract storage layout version for upgrades.
     StorageVersion,
 }
@@ -189,14 +189,15 @@ pub enum ReceiptError {
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
+    /// A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. One call is capped so
+    /// it cannot exceed the host's resource limits; split the ids and retry.
+    BatchTooLarge = 11,
     /// This receipt has already been superseded by a correction; it cannot
     /// be corrected a second time. Correct the receipt that superseded it.
-    AlreadyCorrected = 11,
+    AlreadyCorrected = 12,
     /// A correction must name a different voucher id than the receipt it
     /// corrects; re-using the original id would overwrite the audit trail.
-    InvalidCorrection = 12,
-    /// More ids were given than `MAX_RECEIPTS_PER_BUMP` allows in one call.
-    BatchTooLarge = 13,
+    InvalidCorrection = 13,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -575,20 +576,20 @@ impl ReceiptBook {
         receipts
     }
 
-    /// Extends the TTL of up to `MAX_RECEIPTS_PER_BUMP` receipts without
-    /// reading or changing them.
+    /// Extends the storage lifetime of a batch of receipts without touching
+    /// their fields.
     ///
-    /// A patient's receipts are read only occasionally — proving standing to
-    /// a clinic, say — so nothing else extends their TTL in between. This
-    /// lets a caller keep a known set of receipts alive without paying to
-    /// decode each one. Unknown ids are skipped, exactly like `get_receipts`.
-    /// No signature is required: extending a TTL can only keep data alive
-    /// for longer, never change or reveal it.
-    pub fn bump(env: Env, ids: Vec<u64>) -> Result<(), ReceiptError> {
-        if ids.len() > MAX_RECEIPTS_PER_BUMP {
+    /// Permissionless maintenance: anyone may pay the ledger cost to keep a
+    /// clinic's receipts alive, so a long-lived track record is never archived
+    /// for want of a signer. Unknown ids are skipped, exactly like
+    /// `get_receipts`. A batch larger than `MAX_RECEIPTS_PER_BUMP` is refused
+    /// with `BatchTooLarge` so one call cannot exceed the host's resource
+    /// limits; split the ids and call again.
+    pub fn bump(env: Env, voucher_ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if voucher_ids.len() > MAX_RECEIPTS_PER_BUMP {
             return Err(ReceiptError::BatchTooLarge);
         }
-        for voucher_id in ids.iter() {
+        for voucher_id in voucher_ids.iter() {
             let key = DataKey::Receipt(voucher_id);
             if env.storage().persistent().has(&key) {
                 common::extend_persistent(&env, &key);

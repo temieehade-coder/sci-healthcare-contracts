@@ -75,7 +75,7 @@ command -v stellar >/dev/null || die "the stellar CLI is required: https://githu
 command -v jq >/dev/null || die "jq is required"
 [ -f "$ENV_FILE" ] || die "no deployment file at $ENV_FILE"
 set -a
-# shellcheck source=/dev/null
+# shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
 
